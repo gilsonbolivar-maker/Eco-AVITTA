@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
   createActiveSession,
+  endInRoomBreak,
   evaluateOnlineChange,
   evaluateReturn,
   formatClock,
@@ -11,6 +12,7 @@ import {
   markAuthorizedResourceExit,
   markSessionLeft,
   startEmergencyPause,
+  startInRoomBreak,
 } from './sessionRules';
 
 const T0 = 1_700_000_000_000;
@@ -177,3 +179,32 @@ test('encouragement milestones trigger warmly at 25%, 50%, 75%, and 100%', () =>
   assert.equal(formatClock(65), '01:05');
   assert.equal(formatClock(3661), '01:01:01');
 });
+
+test('in-room guided break pauses focus clock without consuming emergency and still enforces shield on exit', () => {
+  let session = createActiveSession({
+    id: 's8',
+    activity: 'Estudo profundo',
+    mode: 'online',
+    plannedMinutes: 25,
+    material: null,
+    nowMs: T0,
+  });
+
+  // Focus 60s then enter guided in-room break
+  session = startInRoomBreak(session, T0 + 60_000);
+  assert.equal(session.inRoomBreakActive, true);
+  assert.equal(session.emergencyUsed, false);
+  assert.equal(getCurrentElapsedSeconds(session, T0 + 180_000), 60);
+
+  // Resume focus from exact same point
+  const resumed = endInRoomBreak(session, T0 + 180_000);
+  assert.equal(resumed.inRoomBreakActive, false);
+  assert.equal(getCurrentElapsedSeconds(resumed, T0 + 190_000), 70);
+
+  // Leaving app > 10s during an in-room break still triggers the Shield
+  const leftDuringBreak = markSessionLeft(session, T0 + 90_000);
+  const returnedLate = evaluateReturn(leftDuringBreak, T0 + 110_000, true);
+  assert.equal(returnedLate.session.shieldTriggered, true);
+  assert.equal(returnedLate.session.shieldReason, 'left_too_long');
+});
+

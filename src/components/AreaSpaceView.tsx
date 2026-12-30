@@ -3,7 +3,10 @@ import {
   ArrowLeft,
   ArrowRight,
   BookOpen,
+  Brain,
   Check,
+  ChevronDown,
+  ChevronUp,
   FileText,
   Globe,
   Plane,
@@ -17,7 +20,9 @@ import {
 import {
   APP_VERSION_LABEL,
   type ActivityArea,
+  type Flashcard,
   type Material,
+  type MaterialProgress,
   type MaterialType,
   type SessionMode,
 } from '../types';
@@ -29,16 +34,23 @@ import {
 } from '../utils/mediaParsers';
 import { deletePdfFile, savePdfFile } from '../utils/pdfDb';
 import { generateId } from '../utils/storage';
+import { getDueFlashcards } from '../utils/studyTools';
 import { LockGuideCards } from './LockGuideCards';
+import { FlashcardStudio } from './FlashcardStudio';
 
 interface AreaSpaceViewProps {
   area: ActivityArea;
   materials: Material[];
+  materialProgressMap: Record<string, MaterialProgress>;
+  flashcards: Flashcard[];
   initialActivity?: string;
   isOnline: boolean;
   onBackToDial: () => void;
   onAddMaterial: (material: Material) => void;
   onDeleteMaterial: (id: string) => void;
+  onAddFlashcard: (card: Flashcard) => void;
+  onUpdateFlashcard: (card: Flashcard) => void;
+  onDeleteFlashcard: (id: string) => void;
   onStartSession: (params: {
     areaId: string;
     activity: string;
@@ -89,22 +101,30 @@ function MaterialIcon({ type }: { type: MaterialType }) {
 export const AreaSpaceView: React.FC<AreaSpaceViewProps> = ({
   area,
   materials,
+  materialProgressMap,
+  flashcards,
   initialActivity,
   isOnline,
   onBackToDial,
   onAddMaterial,
   onDeleteMaterial,
+  onAddFlashcard,
+  onUpdateFlashcard,
+  onDeleteFlashcard,
   onStartSession,
 }) => {
   const areaMaterials = materials.filter(
     (m) => m.areaId === area.id || (!m.areaId && area.id === 'area-estudar')
   );
+  const areaFlashcards = flashcards.filter((c) => c.areaId === area.id);
+  const dueFlashcardsCount = getDueFlashcards(areaFlashcards, Date.now()).length;
 
   const [activityName, setActivityName] = useState(initialActivity || area.name);
   const [minutesInput, setMinutesInput] = useState('25');
   const [selectedMaterialId, setSelectedMaterialId] = useState<string>('');
   const [mode, setMode] = useState<SessionMode>('online');
   const [sessionError, setSessionError] = useState<string | null>(null);
+  const [showAreaFlashcards, setShowAreaFlashcards] = useState(false);
 
   const initialFormType: MaterialType =
     area.defaultMaterialType === 'none' ? 'text' : area.defaultMaterialType;
@@ -587,6 +607,8 @@ export const AreaSpaceView: React.FC<AreaSpaceViewProps> = ({
                 {areaMaterials.map((item) => {
                   const seal = getMaterialSeal(item.type);
                   const isChosen = selectedMaterialId === item.id;
+                  const itemProgress = materialProgressMap[item.id];
+                  const bookmarkCount = itemProgress?.bookmarks?.length ?? 0;
                   return (
                     <li
                       key={item.id}
@@ -633,6 +655,22 @@ export const AreaSpaceView: React.FC<AreaSpaceViewProps> = ({
                                 <span>{formatFileSize(item.fileSize)}</span>
                               </>
                             ) : null}
+                            {item.type === 'pdf' && itemProgress?.lastPdfPage && itemProgress.lastPdfPage > 1 ? (
+                              <>
+                                <span aria-hidden="true">·</span>
+                                <span className="font-medium text-[#2f5d3e]">
+                                  Retoma na pág. {itemProgress.lastPdfPage}
+                                </span>
+                              </>
+                            ) : null}
+                            {bookmarkCount > 0 ? (
+                              <>
+                                <span aria-hidden="true">·</span>
+                                <span className="font-medium text-[#2f5d3e]">
+                                  {bookmarkCount} {bookmarkCount === 1 ? 'marcação' : 'marcações'}
+                                </span>
+                              </>
+                            ) : null}
                           </div>
                         </button>
 
@@ -649,6 +687,52 @@ export const AreaSpaceView: React.FC<AreaSpaceViewProps> = ({
                   );
                 })}
               </ul>
+            )}
+          </div>
+
+          {/* Active Recall Flashcards Drawer for this Area */}
+          <div className="overflow-hidden rounded-2xl border border-[#c5d6c7] bg-[#e9f1ea]/90">
+            <button
+              type="button"
+              aria-expanded={showAreaFlashcards}
+              onClick={() => setShowAreaFlashcards((prev) => !prev)}
+              className="flex min-h-[54px] w-full items-center justify-between gap-3 px-4 py-3 text-left transition-colors hover:bg-[#dfebe1]"
+            >
+              <span className="flex items-center gap-2.5">
+                <Brain className="h-5 w-5 shrink-0 text-[#356343]" aria-hidden="true" />
+                <span>
+                  <span className="block text-sm font-bold text-[#1d3a26]">
+                    Cartões de revisão ativa ({area.name})
+                  </span>
+                  <span className="block text-xs text-[#47604f]">
+                    {dueFlashcardsCount > 0
+                      ? `${dueFlashcardsCount} ${
+                          dueFlashcardsCount === 1 ? 'cartão pronto' : 'cartões prontos'
+                        } para revisar hoje`
+                      : areaFlashcards.length > 0
+                      ? `${areaFlashcards.length} guardados · tudo em dia`
+                      : 'Crie perguntas para fixar o conteúdo aqui ou dentro da sala'}
+                  </span>
+                </span>
+              </span>
+              {showAreaFlashcards ? (
+                <ChevronUp className="h-5 w-5 shrink-0 text-[#356343]" aria-hidden="true" />
+              ) : (
+                <ChevronDown className="h-5 w-5 shrink-0 text-[#356343]" aria-hidden="true" />
+              )}
+            </button>
+
+            {showAreaFlashcards && (
+              <div className="border-t border-[#cde0cf] bg-[#f4efe4] p-4">
+                <FlashcardStudio
+                  areaId={area.id}
+                  areaName={area.name}
+                  cards={flashcards}
+                  onAddCard={onAddFlashcard}
+                  onUpdateCard={onUpdateFlashcard}
+                  onDeleteCard={onDeleteFlashcard}
+                />
+              </div>
             )}
           </div>
         </section>

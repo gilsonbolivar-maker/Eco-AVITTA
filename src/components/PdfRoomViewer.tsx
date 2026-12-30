@@ -9,14 +9,27 @@ pdfjsLib.GlobalWorkerOptions.workerSrc = pdfjsWorkerUrl;
 interface PdfRoomViewerProps {
   materialId: string;
   title: string;
+  initialPage?: number;
+  jumpToPageRequest?: { page: number; seq: number } | null;
+  onPageChange?: (page: number) => void;
 }
 
-export const PdfRoomViewer: React.FC<PdfRoomViewerProps> = ({ materialId, title }) => {
+export const PdfRoomViewer: React.FC<PdfRoomViewerProps> = ({
+  materialId,
+  title,
+  initialPage,
+  jumpToPageRequest,
+  onPageChange,
+}) => {
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const pdfDocRef = useRef<pdfjsLib.PDFDocumentProxy | null>(null);
+  const onPageChangeRef = useRef(onPageChange);
+  onPageChangeRef.current = onPageChange;
+
   const [status, setStatus] = useState<'loading' | 'ready' | 'fallback' | 'error'>('loading');
   const [errorMessage, setErrorMessage] = useState<string>('');
   const [pageNumber, setPageNumber] = useState(1);
+  const [resumedFromPage, setResumedFromPage] = useState<number | null>(null);
   const [numPages, setNumPages] = useState(0);
   const [scale, setScale] = useState(1.25);
   const [fallbackUrl, setFallbackUrl] = useState<string | null>(null);
@@ -29,6 +42,7 @@ export const PdfRoomViewer: React.FC<PdfRoomViewerProps> = ({ materialId, title 
     async function loadPdf() {
       setStatus('loading');
       setErrorMessage('');
+      setResumedFromPage(null);
       try {
         const blob = await getPdfFile(materialId);
         if (cancelled) return;
@@ -54,7 +68,15 @@ export const PdfRoomViewer: React.FC<PdfRoomViewerProps> = ({ materialId, title 
           }
           pdfDocRef.current = doc;
           setNumPages(doc.numPages);
-          setPageNumber(1);
+          const restored =
+            initialPage && initialPage > 1
+              ? Math.min(doc.numPages, Math.max(1, initialPage))
+              : 1;
+          setPageNumber(restored);
+          if (restored > 1) {
+            setResumedFromPage(restored);
+          }
+          onPageChangeRef.current?.(restored);
           setStatus('ready');
         } catch {
           if (!cancelled) {
@@ -81,7 +103,22 @@ export const PdfRoomViewer: React.FC<PdfRoomViewerProps> = ({ materialId, title 
         URL.revokeObjectURL(objectUrl);
       }
     };
+    // Only reload document when materialId changes
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [materialId]);
+
+  useEffect(() => {
+    if (!jumpToPageRequest || numPages <= 0) return;
+    const clamped = Math.min(numPages, Math.max(1, jumpToPageRequest.page));
+    setPageNumber(clamped);
+    onPageChangeRef.current?.(clamped);
+  }, [jumpToPageRequest, numPages]);
+
+  const changePage = (next: number) => {
+    const clamped = Math.min(Math.max(1, numPages), Math.max(1, next));
+    setPageNumber(clamped);
+    onPageChangeRef.current?.(clamped);
+  };
 
   useEffect(() => {
     if (status !== 'ready' || !pdfDocRef.current || !canvasRef.current) return;
@@ -164,12 +201,18 @@ export const PdfRoomViewer: React.FC<PdfRoomViewerProps> = ({ materialId, title 
 
   return (
     <div className="space-y-3">
+      {resumedFromPage && (
+        <p className="rounded-xl border border-[#b4cfb8] bg-[#e2efe4] px-3.5 py-2 text-xs font-medium text-[#1e4b2b]">
+          Retomado automaticamente de onde você parou: página {resumedFromPage}.
+        </p>
+      )}
+
       <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-[#d5cdbd] bg-[#f2ece1] px-3 py-2">
         <div className="flex items-center gap-1.5">
           <button
             type="button"
             disabled={pageNumber <= 1}
-            onClick={() => setPageNumber((p) => Math.max(1, p - 1))}
+            onClick={() => changePage(pageNumber - 1)}
             aria-label="Página anterior do PDF"
             className="flex min-h-[40px] min-w-[40px] items-center justify-center rounded-lg border border-[#cfc7b6] bg-[#faf7f0] text-[#1d2921] transition-colors hover:border-[#4a7c59] hover:bg-[#e7efe8] disabled:opacity-40"
           >
@@ -181,7 +224,7 @@ export const PdfRoomViewer: React.FC<PdfRoomViewerProps> = ({ materialId, title 
           <button
             type="button"
             disabled={pageNumber >= numPages}
-            onClick={() => setPageNumber((p) => Math.min(numPages, p + 1))}
+            onClick={() => changePage(pageNumber + 1)}
             aria-label="Próxima página do PDF"
             className="flex min-h-[40px] min-w-[40px] items-center justify-center rounded-lg border border-[#cfc7b6] bg-[#faf7f0] text-[#1d2921] transition-colors hover:border-[#4a7c59] hover:bg-[#e7efe8] disabled:opacity-40"
           >

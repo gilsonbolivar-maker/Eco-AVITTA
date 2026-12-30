@@ -1,22 +1,36 @@
 import React, { useEffect, useRef, useState } from 'react';
 import {
   BookMarked,
-  BookOpen,
+  Brain,
   Check,
   CheckCircle2,
   ChevronDown,
   ChevronUp,
   FileText,
+  FileUp,
   Globe,
   HeartHandshake,
   PauseCircle,
+  PenTool,
   Plane,
   PlayCircle,
+  Type,
   Video,
+  Volume2,
+  VolumeX,
+  Wind,
   X,
 } from 'lucide-react';
-import type { ActiveSession, Material, MaterialType, RoomNotice } from '../types';
-import { getMaterialSeal } from '../utils/mediaParsers';
+import type {
+  ActiveSession,
+  AmbientSoundPreset,
+  Flashcard,
+  Material,
+  MaterialBookmark,
+  MaterialProgress,
+  MaterialType,
+  RoomNotice,
+} from '../types';
 import {
   formatClock,
   getEmergencyRemainingSeconds,
@@ -24,20 +38,40 @@ import {
   getProgressPercent,
   getRemainingSeconds,
 } from '../utils/sessionRules';
+import { getMaterialSeal } from '../utils/mediaParsers';
+import { AMBIENT_SOUND_OPTIONS, ambientAudio } from '../utils/ambientAudio';
+import { getDueFlashcards } from '../utils/studyTools';
 import { MaterialRoomViewer } from './MaterialRoomViewer';
 import { ShieldOverlay } from './ShieldOverlay';
+import { HandwrittenPad } from './HandwrittenPad';
+import { FlashcardStudio } from './FlashcardStudio';
+import { GuidedBreakOverlay } from './GuidedBreakOverlay';
 
 interface SessionRoomViewProps {
   session: ActiveSession;
   material: Material | null;
+  materialProgress?: MaterialProgress;
   areaMaterials: Material[];
   allMaterials: Material[];
   areaName?: string;
+  flashcards: Flashcard[];
   isOnline: boolean;
   notice: RoomNotice | null;
   onDismissNotice: () => void;
   onSelectRoomMaterial: (material: Material | null) => void;
+  onSaveMaterialPosition: (
+    materialId: string,
+    patch: { lastPdfPage?: number; lastTextScrollRatio?: number }
+  ) => void;
+  onAddMaterialBookmark: (materialId: string, bookmark: MaterialBookmark) => void;
+  onRemoveMaterialBookmark: (materialId: string, bookmarkId: string) => void;
   onUpdateNotes: (notes: string) => void;
+  onUpdateSketch: (sketchDataUrl: string | undefined) => void;
+  onAddFlashcard: (card: Flashcard) => void;
+  onUpdateFlashcard: (card: Flashcard) => void;
+  onDeleteFlashcard: (id: string) => void;
+  onStartInRoomBreak: () => void;
+  onEndInRoomBreak: () => void;
   onStartEmergency: () => void;
   onResumeEmergency: () => void;
   onAuthorizeExternalResource: () => void;
@@ -51,34 +85,45 @@ const FEELING_SUGGESTIONS = [
   'Cansado(a)',
   'Distraído(a)',
   'Ansioso(a)',
-  'O tempo ficou apertado',
-  'Surgiu um imprevisto',
+  'Sem energia',
+  'Imprevisto',
 ];
 
 function ShelfItemIcon({ type }: { type: MaterialType }) {
   switch (type) {
     case 'text':
-      return <BookOpen className="h-4 w-4 text-[#3d704d] shrink-0" aria-hidden="true" />;
+      return <FileText className="h-4 w-4 shrink-0 text-[#356343]" aria-hidden="true" />;
     case 'pdf':
-      return <FileText className="h-4 w-4 text-[#3d704d] shrink-0" aria-hidden="true" />;
+      return <FileUp className="h-4 w-4 shrink-0 text-[#356343]" aria-hidden="true" />;
     case 'video':
-      return <Video className="h-4 w-4 text-[#3d704d] shrink-0" aria-hidden="true" />;
+      return <Video className="h-4 w-4 shrink-0 text-[#356343]" aria-hidden="true" />;
     case 'link':
-      return <Globe className="h-4 w-4 text-[#9a6f0c] shrink-0" aria-hidden="true" />;
+      return <Globe className="h-4 w-4 shrink-0 text-[#8c620a]" aria-hidden="true" />;
   }
 }
 
 export const SessionRoomView: React.FC<SessionRoomViewProps> = ({
   session,
   material,
+  materialProgress,
   areaMaterials,
   allMaterials,
   areaName,
+  flashcards,
   isOnline,
   notice,
   onDismissNotice,
   onSelectRoomMaterial,
+  onSaveMaterialPosition,
+  onAddMaterialBookmark,
+  onRemoveMaterialBookmark,
   onUpdateNotes,
+  onUpdateSketch,
+  onAddFlashcard,
+  onUpdateFlashcard,
+  onDeleteFlashcard,
+  onStartInRoomBreak,
+  onEndInRoomBreak,
   onStartEmergency,
   onResumeEmergency,
   onAuthorizeExternalResource,
@@ -90,6 +135,12 @@ export const SessionRoomView: React.FC<SessionRoomViewProps> = ({
   const [nowMs, setNowMs] = useState(() => Date.now());
   const [shelfOpen, setShelfOpen] = useState(() => !material && areaMaterials.length > 0);
   const [showOtherShelves, setShowOtherShelves] = useState(false);
+  const [notesTab, setNotesTab] = useState<'typed' | 'handwritten'>('typed');
+  const [flashcardsOpen, setFlashcardsOpen] = useState(false);
+  const [soundPanelOpen, setSoundPanelOpen] = useState(false);
+  const [soundPreset, setSoundPreset] = useState<AmbientSoundPreset>('off');
+  const [soundVolume, setSoundVolume] = useState<number>(0.35);
+  const [breakDurationMin, setBreakDurationMin] = useState<number>(3);
   const [showGiveUpModal, setShowGiveUpModal] = useState(false);
   const [selectedFeeling, setSelectedFeeling] = useState('');
   const [customFeeling, setCustomFeeling] = useState('');
@@ -135,6 +186,7 @@ export const SessionRoomView: React.FC<SessionRoomViewProps> = ({
 
     return () => {
       document.removeEventListener('visibilitychange', onVisibilityForWakeLock);
+      ambientAudio.stop();
       if (wakeLockRef.current) {
         wakeLockRef.current.release().catch(() => {});
         wakeLockRef.current = null;
@@ -148,6 +200,14 @@ export const SessionRoomView: React.FC<SessionRoomViewProps> = ({
       }
     };
   }, []);
+
+  // Stop ambient sound cleanly if Shield triggers
+  useEffect(() => {
+    if (session.shieldTriggered) {
+      ambientAudio.stop();
+      setSoundPreset('off');
+    }
+  }, [session.shieldTriggered]);
 
   // 1-second timer tick and heartbeat to persist lastSeenAt
   useEffect(() => {
@@ -163,18 +223,35 @@ export const SessionRoomView: React.FC<SessionRoomViewProps> = ({
   const progressPercent = getProgressPercent(session, nowMs);
   const milestone = getEncouragementMilestone(progressPercent);
   const emergencyRemaining = getEmergencyRemainingSeconds(session, nowMs);
-  const canComplete = remainingSeconds === 0 && !session.emergencyActive;
+  const canComplete =
+    remainingSeconds === 0 && !session.emergencyActive && !session.inRoomBreakActive;
 
   const otherMaterials = allMaterials.filter(
     (m) => !areaMaterials.some((am) => am.id === m.id)
   );
   const visibleShelfMaterials = showOtherShelves ? allMaterials : areaMaterials;
 
+  const activeAreaId = session.areaId ?? 'area-estudar';
+  const areaFlashcards = flashcards.filter((c) => c.areaId === activeAreaId);
+  const dueFlashcardsCount = getDueFlashcards(areaFlashcards, nowMs).length;
+
+  const handleSelectSound = (preset: AmbientSoundPreset) => {
+    setSoundPreset(preset);
+    ambientAudio.setVolume(soundVolume);
+    ambientAudio.setPreset(preset);
+  };
+
+  const handleVolumeChange = (nextVol: number) => {
+    setSoundVolume(nextVol);
+    ambientAudio.setVolume(nextVol);
+  };
+
   const handleConfirmGiveUp = (e: React.FormEvent) => {
     e.preventDefault();
     const parts = [selectedFeeling, customFeeling.trim()].filter(Boolean);
     const feelingSummary = parts.join(' — ') || 'Preferiu não responder';
     setShowGiveUpModal(false);
+    ambientAudio.stop();
     onGiveUpSession(feelingSummary);
   };
 
@@ -189,13 +266,16 @@ export const SessionRoomView: React.FC<SessionRoomViewProps> = ({
     );
   }
 
+  const activeSoundLabel =
+    AMBIENT_SOUND_OPTIONS.find((o) => o.id === soundPreset)?.label ?? 'Silêncio';
+
   return (
     <main
       data-testid="session-room"
       className="avitta-sand-bg min-h-screen px-4 pb-12 pt-6 text-[#1d2921] sm:px-6 lg:px-8"
     >
       <div className="mx-auto max-w-4xl space-y-5">
-        {/* 1. Activity name, big countdown timer, progress bar */}
+        {/* 1. Activity name, big countdown timer, progress bar, and ambient/break toolbar */}
         <header className="space-y-4 rounded-2xl border border-[#dcd4c3] bg-[#faf7f0]/95 p-5 sm:p-6">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <h1 className="text-xl font-bold tracking-tight text-[#1d2921] sm:text-2xl">
@@ -218,6 +298,8 @@ export const SessionRoomView: React.FC<SessionRoomViewProps> = ({
               <p className="text-xs font-medium text-[#516156]">
                 {session.emergencyActive
                   ? 'Relógio pausado (emergência)'
+                  : session.inRoomBreakActive
+                  ? 'Relógio pausado (pausa guiada aqui dentro)'
                   : remainingSeconds === 0
                   ? 'Tempo concluído'
                   : 'Tempo restante'}
@@ -247,6 +329,95 @@ export const SessionRoomView: React.FC<SessionRoomViewProps> = ({
               style={{ width: `${progressPercent}%` }}
             />
           </div>
+
+          {/* Calm Ecosystem Study Strip: Ambient Sound + Guided In-Room Break */}
+          <div className="flex flex-wrap items-center justify-between gap-2 border-t border-[#e5dece] pt-3.5">
+            <button
+              type="button"
+              aria-expanded={soundPanelOpen}
+              data-testid="ambient-sound-toggle"
+              onClick={() => setSoundPanelOpen((prev) => !prev)}
+              className={`inline-flex min-h-[40px] items-center gap-2 rounded-xl border px-3 py-1.5 text-xs font-semibold transition-colors sm:text-sm ${
+                soundPreset !== 'off'
+                  ? 'border-[#4a7c59] bg-[#dcebe0] text-[#1c3d26]'
+                  : 'border-[#d4ccb9] bg-[#f4efe4] text-[#3c4d41] hover:border-[#7da688]'
+              }`}
+            >
+              {soundPreset === 'off' ? (
+                <VolumeX className="h-4 w-4 text-[#516156]" aria-hidden="true" />
+              ) : (
+                <Volume2 className="h-4 w-4 text-[#2c5d3b]" aria-hidden="true" />
+              )}
+              <span>Som ambiente: {activeSoundLabel}</span>
+            </button>
+
+            <div className="flex flex-wrap items-center gap-1.5">
+              <button
+                type="button"
+                disabled={session.emergencyActive || remainingSeconds === 0}
+                data-testid="guided-break-button"
+                onClick={() => {
+                  setBreakDurationMin(3);
+                  onStartInRoomBreak();
+                }}
+                className="inline-flex min-h-[40px] items-center gap-1.5 rounded-xl border border-[#b7ccb9] bg-[#e9f1ea] px-3 py-1.5 text-xs font-semibold text-[#1f4a2d] transition-colors hover:bg-[#dcebe0] disabled:opacity-45 sm:text-sm"
+              >
+                <Wind className="h-4 w-4" aria-hidden="true" />
+                <span>Pausa guiada aqui dentro</span>
+              </button>
+            </div>
+          </div>
+
+          {/* Expandable Offline Ambient Sound Panel */}
+          {soundPanelOpen && (
+            <div
+              data-testid="ambient-sound-panel"
+              className="space-y-3 rounded-xl border border-[#cde0cf] bg-[#f2f6f2] p-3.5"
+            >
+              <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
+                {AMBIENT_SOUND_OPTIONS.map((opt) => {
+                  const active = soundPreset === opt.id;
+                  return (
+                    <button
+                      key={opt.id}
+                      type="button"
+                      aria-pressed={active}
+                      onClick={() => handleSelectSound(opt.id)}
+                      className={`min-h-[44px] rounded-xl border px-3 py-2 text-left transition-colors ${
+                        active
+                          ? 'border-[#4a7c59] bg-[#dcebe0] text-[#1c3d26]'
+                          : 'border-[#d4ccb9] bg-[#faf7f0] text-[#2c3b30] hover:border-[#7da688]'
+                      }`}
+                    >
+                      <span className="block text-xs font-bold">{opt.label}</span>
+                      <span className="block text-[11px] text-[#516156]">{opt.description}</span>
+                    </button>
+                  );
+                })}
+              </div>
+
+              {soundPreset !== 'off' && (
+                <div className="flex items-center gap-3 pt-1">
+                  <label htmlFor="ambient-volume" className="text-xs font-medium text-[#3b4c41]">
+                    Volume
+                  </label>
+                  <input
+                    id="ambient-volume"
+                    type="range"
+                    min={0.05}
+                    max={0.85}
+                    step={0.05}
+                    value={soundVolume}
+                    onChange={(e) => handleVolumeChange(Number(e.target.value))}
+                    className="h-2 flex-1 accent-[#4a7c59]"
+                  />
+                  <span className="w-10 text-right text-xs font-medium tabular-nums text-[#516156]">
+                    {Math.round(soundVolume * 100)}%
+                  </span>
+                </div>
+              )}
+            </div>
+          )}
         </header>
 
         {/* 2. Welcoming encouragement at 25%, 50%, 75%, 100% */}
@@ -319,7 +490,7 @@ export const SessionRoomView: React.FC<SessionRoomViewProps> = ({
           </section>
         )}
 
-        {/* IN-ROOM ACCESS TO THE ESTANTE (Switch or open any shelf material without leaving the room!) */}
+        {/* IN-ROOM ACCESS TO THE ESTANTE */}
         <section
           aria-label="Estante na sala"
           data-testid="room-shelf-panel"
@@ -456,43 +627,148 @@ export const SessionRoomView: React.FC<SessionRoomViewProps> = ({
           )}
         </section>
 
-        {/* 3. Material open in the middle */}
+        {/* 3. Material open in the middle (with resume point + bookmarks) */}
         <MaterialRoomViewer
           material={material}
+          progress={materialProgress}
           isOnline={isOnline}
           remainingClock={formatClock(remainingSeconds)}
           onAuthorizeExternalResource={onAuthorizeExternalResource}
+          onSavePosition={onSaveMaterialPosition}
+          onAddBookmark={onAddMaterialBookmark}
+          onRemoveBookmark={onRemoveMaterialBookmark}
         />
 
-        {/* 4. Session Notes with auto-save */}
-        <section className="space-y-2.5 rounded-2xl border border-[#dcd4c3] bg-[#faf7f0]/95 p-5 sm:p-6">
-          <div className="flex items-center justify-between gap-2">
-            <label
-              htmlFor="room-notes-textarea"
-              className="text-base font-semibold text-[#1d2921]"
-            >
-              Notas da sessão
-            </label>
+        {/* 4. Session Notes: Digitado OR Caderno à mão (handwritten pad) */}
+        <section className="space-y-3 rounded-2xl border border-[#dcd4c3] bg-[#faf7f0]/95 p-5 sm:p-6">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="flex items-center gap-1.5" role="tablist" aria-label="Tipo de anotação">
+              <button
+                type="button"
+                role="tab"
+                aria-selected={notesTab === 'typed'}
+                onClick={() => setNotesTab('typed')}
+                className={`inline-flex min-h-[40px] items-center gap-1.5 rounded-xl border px-3 py-1.5 text-sm font-semibold transition-colors ${
+                  notesTab === 'typed'
+                    ? 'border-[#4a7c59] bg-[#dcebe0] text-[#1c3d26]'
+                    : 'border-[#d4ccb9] bg-[#f4efe4] text-[#45564a] hover:border-[#7da688]'
+                }`}
+              >
+                <Type className="h-4 w-4" aria-hidden="true" />
+                <span>Notas digitadas</span>
+              </button>
+
+              <button
+                type="button"
+                role="tab"
+                aria-selected={notesTab === 'handwritten'}
+                data-testid="handwritten-tab-button"
+                onClick={() => setNotesTab('handwritten')}
+                className={`inline-flex min-h-[40px] items-center gap-1.5 rounded-xl border px-3 py-1.5 text-sm font-semibold transition-colors ${
+                  notesTab === 'handwritten'
+                    ? 'border-[#4a7c59] bg-[#dcebe0] text-[#1c3d26]'
+                    : 'border-[#d4ccb9] bg-[#f4efe4] text-[#45564a] hover:border-[#7da688]'
+                }`}
+              >
+                <PenTool className="h-4 w-4" aria-hidden="true" />
+                <span>Caderno à mão</span>
+              </button>
+            </div>
+
             <span className="text-xs font-medium text-[#356b44]">
-              {session.notes.length > 0 ? 'Salvo no aparelho' : 'Salvamento automático'}
+              {session.notes.length > 0 || session.sketchDataUrl
+                ? 'Salvo no aparelho'
+                : 'Salvamento automático'}
             </span>
           </div>
-          <textarea
-            id="room-notes-textarea"
-            rows={4}
-            value={session.notes}
-            onChange={(e) => onUpdateNotes(e.target.value)}
-            placeholder="Anote ideias, resumos ou dúvidas sem precisar sair da sala..."
-            className="w-full rounded-xl border border-[#cfc7b6] bg-[#fdfbf6] px-4 py-3 text-base leading-relaxed text-[#1d2921] placeholder:text-[#7c8a80] focus:border-[#4a7c59] focus:outline-none"
-          />
+
+          {notesTab === 'typed' ? (
+            <textarea
+              id="room-notes-textarea"
+              aria-label="Notas digitadas da sessão"
+              rows={4}
+              value={session.notes}
+              onChange={(e) => onUpdateNotes(e.target.value)}
+              placeholder="Anote ideias, resumos ou dúvidas sem precisar sair da sala..."
+              className="w-full rounded-xl border border-[#cfc7b6] bg-[#fdfbf6] px-4 py-3 text-base leading-relaxed text-[#1d2921] placeholder:text-[#7c8a80] focus:border-[#4a7c59] focus:outline-none"
+            />
+          ) : (
+            <HandwrittenPad
+              initialDataUrl={session.sketchDataUrl}
+              onChangeDataUrl={onUpdateSketch}
+            />
+          )}
         </section>
 
-        {/* 5. Room Action Buttons: CONCLUIR -> EMERGÊNCIA -> DESISTIR */}
+        {/* 5. Active Recall Flashcards Panel inside the room */}
+        <section
+          aria-label="Revisão ativa na sala"
+          data-testid="room-flashcards-panel"
+          className="overflow-hidden rounded-2xl border border-[#dcd4c3] bg-[#faf7f0]/95"
+        >
+          <button
+            type="button"
+            aria-expanded={flashcardsOpen}
+            aria-controls="room-flashcards-content"
+            data-testid="room-flashcards-toggle"
+            onClick={() => setFlashcardsOpen((prev) => !prev)}
+            className="flex min-h-[54px] w-full items-center justify-between gap-3 px-5 py-3.5 text-left transition-colors hover:bg-[#f2ece1]"
+          >
+            <span className="flex items-center gap-2.5">
+              <Brain className="h-5 w-5 shrink-0 text-[#356343]" aria-hidden="true" />
+              <span>
+                <span className="block text-sm font-bold text-[#1d2921] sm:text-base">
+                  Revisão ativa (cartões de memória)
+                </span>
+                <span className="block text-xs text-[#516156]">
+                  {dueFlashcardsCount > 0
+                    ? `${dueFlashcardsCount} ${
+                        dueFlashcardsCount === 1 ? 'cartão pronto' : 'cartões prontos'
+                      } para revisar hoje · ${areaFlashcards.length} no total`
+                    : areaFlashcards.length > 0
+                    ? `${areaFlashcards.length} ${
+                        areaFlashcards.length === 1 ? 'cartão guardado' : 'cartões guardados'
+                      } nesta área`
+                    : 'Crie perguntas rápidas para fixar o que está estudando'}
+                </span>
+              </span>
+            </span>
+            {flashcardsOpen ? (
+              <ChevronUp className="h-5 w-5 shrink-0 text-[#516156]" aria-hidden="true" />
+            ) : (
+              <ChevronDown className="h-5 w-5 shrink-0 text-[#516156]" aria-hidden="true" />
+            )}
+          </button>
+
+          {flashcardsOpen && (
+            <div
+              id="room-flashcards-content"
+              className="border-t border-[#e2dac9] bg-[#f4efe4] px-5 py-4"
+            >
+              <FlashcardStudio
+                areaId={activeAreaId}
+                areaName={areaName}
+                materialId={material?.id}
+                materialTitle={material?.title}
+                sessionNotes={session.notes}
+                cards={flashcards}
+                onAddCard={onAddFlashcard}
+                onUpdateCard={onUpdateFlashcard}
+                onDeleteCard={onDeleteFlashcard}
+              />
+            </div>
+          )}
+        </section>
+
+        {/* 6. Room Action Buttons: CONCLUIR -> EMERGÊNCIA -> DESISTIR */}
         <section aria-label="Ações da sessão" className="space-y-3 pt-1">
           <button
             type="button"
             disabled={!canComplete}
-            onClick={onCompleteSession}
+            onClick={() => {
+              ambientAudio.stop();
+              onCompleteSession();
+            }}
             className={`flex min-h-[56px] w-full items-center justify-center gap-2.5 rounded-xl px-6 py-4 text-lg font-bold transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#4a7c59] ${
               canComplete
                 ? 'bg-[#4a7c59] text-[#faf7f0] hover:bg-[#3d694b]'
@@ -539,6 +815,14 @@ export const SessionRoomView: React.FC<SessionRoomViewProps> = ({
           </div>
         </section>
       </div>
+
+      {/* Guided In-Room Break Overlay */}
+      {session.inRoomBreakActive && (
+        <GuidedBreakOverlay
+          durationMinutes={breakDurationMin}
+          onEndBreak={onEndInRoomBreak}
+        />
+      )}
 
       {/* Welcoming Give Up Dialog */}
       {showGiveUpModal && (

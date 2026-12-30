@@ -53,7 +53,12 @@ export function createActiveSession(input: CreateSessionInput): ActiveSession {
 }
 
 export function getCurrentElapsedSeconds(session: ActiveSession, nowMs: number): number {
-  if (session.shieldTriggered || session.emergencyActive || session.segmentStartedAt === null) {
+  if (
+    session.shieldTriggered ||
+    session.emergencyActive ||
+    session.inRoomBreakActive ||
+    session.segmentStartedAt === null
+  ) {
     return Math.min(session.plannedSeconds, Math.max(0, session.elapsedSeconds));
   }
   const deltaSec = Math.max(0, (nowMs - session.segmentStartedAt) / 1000);
@@ -152,6 +157,32 @@ export function startEmergencyPause(session: ActiveSession, nowMs: number): Acti
   };
 }
 
+export function startInRoomBreak(session: ActiveSession, nowMs: number): ActiveSession {
+  if (session.shieldTriggered || session.emergencyActive || session.inRoomBreakActive) {
+    return session;
+  }
+  const currentElapsed = getCurrentElapsedSeconds(session, nowMs);
+  return {
+    ...session,
+    elapsedSeconds: currentElapsed,
+    segmentStartedAt: null,
+    inRoomBreakActive: true,
+    lastSeenAt: nowMs,
+  };
+}
+
+export function endInRoomBreak(session: ActiveSession, nowMs: number): ActiveSession {
+  if (!session.inRoomBreakActive || session.shieldTriggered) {
+    return session;
+  }
+  return {
+    ...session,
+    inRoomBreakActive: false,
+    segmentStartedAt: nowMs,
+    lastSeenAt: nowMs,
+  };
+}
+
 export function resumeFromEmergency(session: ActiveSession, nowMs: number): ActiveSession {
   if (!session.emergencyActive || session.shieldTriggered) {
     return session;
@@ -160,6 +191,7 @@ export function resumeFromEmergency(session: ActiveSession, nowMs: number): Acti
     ...session,
     emergencyActive: false,
     emergencyStartedAt: null,
+    inRoomBreakActive: false,
     segmentStartedAt: nowMs,
     leftAt: null,
     lastSeenAt: nowMs,
@@ -441,6 +473,7 @@ export function buildHistoryEntryFromSession(
     awaySeconds: Math.max(session.totalAwaySeconds, session.shieldAwaySeconds),
     feeling: feeling?.trim() || undefined,
     notes: session.notes.trim(),
+    sketchDataUrl: session.sketchDataUrl || undefined,
     startedAt: session.startedAt,
     endedAt: nowMs,
     reason: session.shieldReason ?? undefined,

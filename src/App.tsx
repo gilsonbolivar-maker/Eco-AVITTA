@@ -4,9 +4,12 @@ import {
   APP_VERSION_LABEL,
   type ActiveSession,
   type ActivityArea,
+  type Flashcard,
   type HistoryEntry,
   type MainTab,
   type Material,
+  type MaterialBookmark,
+  type MaterialProgress,
   type RoomNotice,
   type SessionMode,
 } from './types';
@@ -14,24 +17,35 @@ import {
   buildHistoryEntryFromSession,
   createActiveSession,
   EMERGENCY_LIMIT_SECONDS,
+  endInRoomBreak,
   evaluateOnlineChange,
   evaluateReturn,
   markAuthorizedResourceExit,
   markSessionLeft,
   resumeFromEmergency,
   startEmergencyPause,
+  startInRoomBreak,
 } from './utils/sessionRules';
 import {
   generateId,
   loadActiveSession,
   loadActivities,
+  loadFlashcards,
   loadHistory,
+  loadMaterialProgress,
   loadMaterials,
   saveActiveSession,
   saveActivities,
+  saveFlashcards,
   saveHistory,
+  saveMaterialProgress,
   saveMaterials,
 } from './utils/storage';
+import {
+  removeMaterialBookmark,
+  updateMaterialPosition,
+  upsertMaterialBookmark,
+} from './utils/studyTools';
 import { useOnlineStatus } from './utils/pwa';
 import { PWAInstallButton } from './components/PWAInstallButton';
 import { DialHomeView } from './components/DialHomeView';
@@ -50,6 +64,10 @@ export default function App() {
   const [settingsOpen, setSettingsOpen] = useState(false);
 
   const [materials, setMaterials] = useState<Material[]>(() => loadMaterials());
+  const [materialProgressMap, setMaterialProgressMap] = useState<
+    Record<string, MaterialProgress>
+  >(() => loadMaterialProgress());
+  const [flashcards, setFlashcards] = useState<Flashcard[]>(() => loadFlashcards());
   const [history, setHistory] = useState<HistoryEntry[]>(() => loadHistory());
   const [draftActivity, setDraftActivity] = useState<string>('');
   const [activeSession, setActiveSession] = useState<ActiveSession | null>(() => loadActiveSession());
@@ -205,6 +223,62 @@ export default function App() {
     });
   };
 
+  // Material progress & bookmarks
+  const handleSaveMaterialPosition = useCallback(
+    (materialId: string, patch: { lastPdfPage?: number; lastTextScrollRatio?: number }) => {
+      setMaterialProgressMap((prev) => {
+        const next = updateMaterialPosition(prev, materialId, patch, Date.now());
+        saveMaterialProgress(next);
+        return next;
+      });
+    },
+    []
+  );
+
+  const handleAddMaterialBookmark = useCallback(
+    (materialId: string, bookmark: MaterialBookmark) => {
+      setMaterialProgressMap((prev) => {
+        const next = upsertMaterialBookmark(prev, materialId, bookmark, Date.now());
+        saveMaterialProgress(next);
+        return next;
+      });
+    },
+    []
+  );
+
+  const handleRemoveMaterialBookmark = useCallback((materialId: string, bookmarkId: string) => {
+    setMaterialProgressMap((prev) => {
+      const next = removeMaterialBookmark(prev, materialId, bookmarkId, Date.now());
+      saveMaterialProgress(next);
+      return next;
+    });
+  }, []);
+
+  // Flashcards CRUD
+  const handleAddFlashcard = (card: Flashcard) => {
+    setFlashcards((prev) => {
+      const next = [card, ...prev];
+      saveFlashcards(next);
+      return next;
+    });
+  };
+
+  const handleUpdateFlashcard = (updated: Flashcard) => {
+    setFlashcards((prev) => {
+      const next = prev.map((c) => (c.id === updated.id ? updated : c));
+      saveFlashcards(next);
+      return next;
+    });
+  };
+
+  const handleDeleteFlashcard = (id: string) => {
+    setFlashcards((prev) => {
+      const next = prev.filter((c) => c.id !== id);
+      saveFlashcards(next);
+      return next;
+    });
+  };
+
   // Session lifecycle handlers
   const handleStartSession = ({
     areaId,
@@ -244,6 +318,16 @@ export default function App() {
     });
   };
 
+  const handleUpdateSketch = (sketchDataUrl: string | undefined) => {
+    const current = sessionRef.current;
+    if (!current) return;
+    persistSession({
+      ...current,
+      sketchDataUrl,
+      lastSeenAt: Date.now(),
+    });
+  };
+
   const handleSelectRoomMaterial = (nextMaterial: Material | null) => {
     const current = sessionRef.current;
     if (!current) return;
@@ -256,6 +340,18 @@ export default function App() {
       materialType: nextMaterial ? nextMaterial.type : null,
       lastSeenAt: Date.now(),
     });
+  };
+
+  const handleStartInRoomBreak = () => {
+    const current = sessionRef.current;
+    if (!current) return;
+    persistSession(startInRoomBreak(current, Date.now()));
+  };
+
+  const handleEndInRoomBreak = () => {
+    const current = sessionRef.current;
+    if (!current) return;
+    persistSession(endInRoomBreak(current, Date.now()));
   };
 
   const handleStartEmergency = () => {
@@ -337,6 +433,20 @@ export default function App() {
     setActiveTab('ecosystem');
   };
 
+  const handleSaveTakeaway = (entryId: string, takeaway: string) => {
+    const trimmed = takeaway.trim();
+    setHistory((prev) => {
+      const next = prev.map((item) =>
+        item.id === entryId ? { ...item, takeaway: trimmed || undefined } : item
+      );
+      saveHistory(next);
+      return next;
+    });
+    setCompletedEntry((prev) =>
+      prev && prev.id === entryId ? { ...prev, takeaway: trimmed || undefined } : prev
+    );
+  };
+
   // Fullscreen Session Room (no nav, no bottom menu, no exit links)
   if (activeSession) {
     const roomMaterial = activeSession.materialId
@@ -359,14 +469,25 @@ export default function App() {
       <SessionRoomView
         session={activeSession}
         material={roomMaterial}
+        materialProgress={roomMaterial ? materialProgressMap[roomMaterial.id] : undefined}
         areaMaterials={roomAreaMaterials}
         allMaterials={materials}
         areaName={sessionArea?.name}
+        flashcards={flashcards}
         isOnline={isOnline}
         notice={roomNotice}
         onDismissNotice={() => setRoomNotice(null)}
         onSelectRoomMaterial={handleSelectRoomMaterial}
+        onSaveMaterialPosition={handleSaveMaterialPosition}
+        onAddMaterialBookmark={handleAddMaterialBookmark}
+        onRemoveMaterialBookmark={handleRemoveMaterialBookmark}
         onUpdateNotes={handleUpdateNotes}
+        onUpdateSketch={handleUpdateSketch}
+        onAddFlashcard={handleAddFlashcard}
+        onUpdateFlashcard={handleUpdateFlashcard}
+        onDeleteFlashcard={handleDeleteFlashcard}
+        onStartInRoomBreak={handleStartInRoomBreak}
+        onEndInRoomBreak={handleEndInRoomBreak}
         onStartEmergency={handleStartEmergency}
         onResumeEmergency={handleResumeEmergency}
         onAuthorizeExternalResource={handleAuthorizeExternalResource}
@@ -383,6 +504,7 @@ export default function App() {
     return (
       <SessionCompletedView
         entry={completedEntry}
+        onSaveTakeaway={handleSaveTakeaway}
         onReturnHome={() => {
           setCompletedEntry(null);
           setActiveAreaId(null);
@@ -488,6 +610,8 @@ export default function App() {
           <AreaSpaceView
             area={activeArea}
             materials={materials}
+            materialProgressMap={materialProgressMap}
+            flashcards={flashcards}
             initialActivity={draftActivity}
             isOnline={isOnline}
             onBackToDial={() => {
@@ -496,6 +620,9 @@ export default function App() {
             }}
             onAddMaterial={handleAddMaterial}
             onDeleteMaterial={handleDeleteMaterial}
+            onAddFlashcard={handleAddFlashcard}
+            onUpdateFlashcard={handleUpdateFlashcard}
+            onDeleteFlashcard={handleDeleteFlashcard}
             onStartSession={handleStartSession}
           />
         )}

@@ -1,4 +1,4 @@
-export const APP_VERSION = '0.3.0';
+export const APP_VERSION = '0.4.0';
 export const APP_VERSION_LABEL = `Protótipo ${APP_VERSION}`;
 
 export type MaterialType = 'text' | 'pdf' | 'video' | 'link';
@@ -24,6 +24,41 @@ export interface Material {
   createdAt: number;
 }
 
+export interface MaterialBookmark {
+  id: string;
+  label: string;
+  note: string;
+  pdfPage?: number;
+  textScrollRatio?: number;
+  createdAt: number;
+}
+
+export interface MaterialProgress {
+  materialId: string;
+  lastPdfPage?: number;
+  lastTextScrollRatio?: number;
+  bookmarks: MaterialBookmark[];
+  updatedAt: number;
+}
+
+export type FlashcardRating = 'again' | 'good' | 'easy';
+
+export interface Flashcard {
+  id: string;
+  areaId: string;
+  materialId?: string;
+  materialTitle?: string;
+  question: string;
+  answer: string;
+  intervalDays: number;
+  repetitions: number;
+  nextReviewAt: number;
+  createdAt: number;
+  lastReviewedAt?: number;
+}
+
+export type AmbientSoundPreset = 'off' | 'rain' | 'brown' | 'breeze';
+
 export type SessionMode = 'online' | 'offline';
 
 export type ShieldReason = 'left_too_long' | 'emergency_expired' | 'internet_returned';
@@ -44,6 +79,8 @@ export interface ActiveSession {
   lastSeenAt: number;
   leftAt: number | null;
   notes: string;
+  sketchDataUrl?: string;
+  inRoomBreakActive?: boolean;
   emergencyUsed: boolean;
   emergencyActive: boolean;
   emergencyStartedAt: number | null;
@@ -69,7 +106,9 @@ export interface HistoryEntry {
   outcome: SessionOutcome;
   awaySeconds: number;
   feeling?: string;
+  takeaway?: string;
   notes: string;
+  sketchDataUrl?: string;
   startedAt: number;
   endedAt: number;
   reason?: ShieldReason;

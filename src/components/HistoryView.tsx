@@ -1,5 +1,5 @@
 import React from 'react';
-import { CheckCircle2, Clock, HeartHandshake, ShieldAlert } from 'lucide-react';
+import { CheckCircle2, Clock, HeartHandshake, PenTool, ShieldAlert, Sparkles } from 'lucide-react';
 import type { HistoryEntry } from '../types';
 import { formatDurationHuman } from '../utils/sessionRules';
 
@@ -69,7 +69,7 @@ export const HistoryView: React.FC<HistoryViewProps> = ({ history }) => {
           Histórico de sessões
         </h1>
         <p className="max-w-2xl text-base leading-relaxed text-[#516156]">
-          Cada sessão registrada fica guardada apenas no seu aparelho — vitórias, pausas e desistências fazem parte do seu caminho.
+          Cada sessão registrada fica guardada apenas no seu aparelho — vitórias, aprendizados, pausas e desistências fazem parte do seu caminho.
         </p>
       </header>
 
@@ -156,6 +156,18 @@ export const HistoryView: React.FC<HistoryViewProps> = ({ history }) => {
                   <p className="text-sm text-[#8c620a]">{reasonText}</p>
                 )}
 
+                {entry.takeaway && (
+                  <div className="rounded-xl border border-[#b4cfb8] bg-[#e6f1e7] px-4 py-3">
+                    <p className="inline-flex items-center gap-1.5 text-xs font-semibold text-[#245534]">
+                      <Sparkles className="h-3.5 w-3.5" aria-hidden="true" />
+                      <span>O que ficou dessa sessão</span>
+                    </p>
+                    <p className="mt-1 whitespace-pre-wrap text-sm leading-relaxed text-[#1d2921]">
+                      {entry.takeaway}
+                    </p>
+                  </div>
+                )}
+
                 {entry.feeling && (
                   <div className="rounded-xl border border-[#d6decb] bg-[#edf3ee] px-4 py-3">
                     <p className="text-xs font-medium text-[#47604f]">
@@ -170,11 +182,25 @@ export const HistoryView: React.FC<HistoryViewProps> = ({ history }) => {
                 {entry.notes && (
                   <details className="rounded-xl border border-[#dcd4c3] bg-[#f4efe4] px-4 py-2.5">
                     <summary className="cursor-pointer text-sm font-medium text-[#2f3f34]">
-                      Ver notas da sessão
+                      Ver notas digitadas da sessão
                     </summary>
                     <p className="mt-2 whitespace-pre-wrap text-sm leading-relaxed text-[#2d3d32]">
                       {entry.notes}
                     </p>
+                  </details>
+                )}
+
+                {entry.sketchDataUrl && (
+                  <details className="rounded-xl border border-[#dcd4c3] bg-[#f4efe4] px-4 py-2.5">
+                    <summary className="inline-flex cursor-pointer items-center gap-1.5 text-sm font-medium text-[#2f3f34]">
+                      <PenTool className="h-3.5 w-3.5 text-[#356343]" aria-hidden="true" />
+                      <span>Ver caderno à mão</span>
+                    </summary>
+                    <img
+                      src={entry.sketchDataUrl}
+                      alt={`Caderno manuscrito de ${entry.activity}`}
+                      className="mt-2.5 w-full rounded-lg border border-[#d5cdbd] bg-[#fdfbf6]"
+                    />
                   </details>
                 )}
               </li>

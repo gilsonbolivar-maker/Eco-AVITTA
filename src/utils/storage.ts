@@ -1,10 +1,19 @@
-import type { ActiveSession, ActivityArea, HistoryEntry, Material } from '../types';
+import type {
+  ActiveSession,
+  ActivityArea,
+  Flashcard,
+  HistoryEntry,
+  Material,
+  MaterialProgress,
+} from '../types';
 import { DEFAULT_ACTIVITIES } from './dialMath';
 
 const MATERIALS_KEY = 'avitta_materials_v1';
 const ACTIVE_SESSION_KEY = 'avitta_active_session_v1';
 const HISTORY_KEY = 'avitta_history_v1';
 const ACTIVITIES_KEY = 'avitta_activities_v1';
+const FLASHCARDS_KEY = 'avitta_flashcards_v1';
+const MATERIAL_PROGRESS_KEY = 'avitta_material_progress_v1';
 
 export function loadActivities(): ActivityArea[] {
   try {
@@ -87,6 +96,47 @@ export function saveHistory(entries: HistoryEntry[]): void {
     window.localStorage.setItem(HISTORY_KEY, JSON.stringify(entries));
   } catch {
     // Ignore storage errors silently
+  }
+}
+
+export function loadFlashcards(): Flashcard[] {
+  try {
+    const raw = window.localStorage.getItem(FLASHCARDS_KEY);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw);
+    return Array.isArray(parsed) ? (parsed as Flashcard[]) : [];
+  } catch {
+    return [];
+  }
+}
+
+export function saveFlashcards(cards: Flashcard[]): void {
+  try {
+    window.localStorage.setItem(FLASHCARDS_KEY, JSON.stringify(cards));
+  } catch {
+    // Ignore storage quota errors silently
+  }
+}
+
+export function loadMaterialProgress(): Record<string, MaterialProgress> {
+  try {
+    const raw = window.localStorage.getItem(MATERIAL_PROGRESS_KEY);
+    if (!raw) return {};
+    const parsed = JSON.parse(raw);
+    if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
+      return parsed as Record<string, MaterialProgress>;
+    }
+    return {};
+  } catch {
+    return {};
+  }
+}
+
+export function saveMaterialProgress(progress: Record<string, MaterialProgress>): void {
+  try {
+    window.localStorage.setItem(MATERIAL_PROGRESS_KEY, JSON.stringify(progress));
+  } catch {
+    // Ignore storage quota errors silently
   }
 }
 
