@@ -1,0 +1,6 @@
+{
+  "name": "AVITTA — Ecossistema",
+  "description": "Aplicativo de disciplina pessoal: traga seus materiais para dentro da sala e cumpra suas sessões sem sair.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

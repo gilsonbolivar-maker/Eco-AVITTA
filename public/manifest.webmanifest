@@ -1,0 +1,33 @@
+{
+  "id": "/",
+  "name": "AVITTA — Ecossistema",
+  "short_name": "AVITTA",
+  "description": "Aplicativo de disciplina pessoal: traga seus materiais para dentro da sala e cumpra suas sessões sem sair.",
+  "lang": "pt-BR",
+  "start_url": "/",
+  "scope": "/",
+  "display": "standalone",
+  "orientation": "portrait-primary",
+  "theme_color": "#f2ece1",
+  "background_color": "#f2ece1",
+  "icons": [
+    {
+      "src": "/pwa-192x192.png",
+      "sizes": "192x192",
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "/pwa-512x512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "/pwa-maskable-512x512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "maskable"
+    }
+  ]
+}
